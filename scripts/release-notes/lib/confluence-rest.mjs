@@ -88,3 +88,86 @@ export async function updatePage(pageId, { title, bodyHtml, version, status = "c
     },
   });
 }
+
+// Folders are a distinct Confluence content type from pages (confirmed
+// live: the v2 /folders list endpoint 500s on this site, but creating a
+// page with a folder as parentId, and listing a folder's child pages via
+// the v1 content API below, both work). createPage() above already accepts
+// a folder id as parentId -- no separate "create page under folder" call
+// needed.
+
+// v1 content API -- the v2 pages API has no children-of-a-folder listing.
+export async function getFolderChildPages(folderId) {
+  const results = [];
+  let url = `/rest/api/content/${folderId}/child/page?limit=100`;
+  do {
+    const body = await withRetry(
+      async () => {
+        const res = await fetch(`${JIRA_BASE}/wiki${url}`, {
+          headers: { Authorization: authHeader(), Accept: "application/json" },
+        });
+        if (!res.ok) {
+          const text = await res.text();
+          const err = new Error(`Confluence GET ${url} failed: ${res.status} ${text}`);
+          err.status = res.status;
+          throw err;
+        }
+        return res.json();
+      },
+      {
+        label: `Confluence getFolderChildPages(${folderId})`,
+        isRetryable: (err) => isRetryableHttpStatus(err.status),
+      },
+    );
+    results.push(...body.results);
+    url = body._links?.next ?? null;
+  } while (url);
+  return results;
+}
+
+// Attachment upload has no v2 endpoint yet -- stays on v1 content API,
+// multipart/form-data. Confluence appends a new version if an attachment
+// with this exact filename already exists on the page, so callers that
+// want to skip re-uploads must check existing attachments first (see
+// getPageAttachments).
+export async function uploadAttachment(pageId, filename, bytes, mimeType) {
+  return withRetry(
+    async () => {
+      const form = new FormData();
+      form.append("file", new Blob([bytes], { type: mimeType || "application/octet-stream" }), filename);
+      form.append("minorEdit", "true");
+      const res = await fetch(`${JIRA_BASE}/wiki/rest/api/content/${pageId}/child/attachment`, {
+        method: "POST",
+        headers: { Authorization: authHeader(), "X-Atlassian-Token": "no-check" },
+        body: form,
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        const err = new Error(`Confluence uploadAttachment(${pageId}, ${filename}) failed: ${res.status} ${text}`);
+        err.status = res.status;
+        throw err;
+      }
+      return res.json();
+    },
+    {
+      label: `Confluence uploadAttachment(${pageId}, ${filename})`,
+      isRetryable: (err) => isRetryableHttpStatus(err.status),
+    },
+  );
+}
+
+export async function getPageAttachments(pageId) {
+  const res = await fetch(`${JIRA_BASE}/wiki/rest/api/content/${pageId}/child/attachment?limit=200`, {
+    headers: { Authorization: authHeader(), Accept: "application/json" },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Confluence getPageAttachments(${pageId}) failed: ${res.status} ${text}`);
+  }
+  const body = await res.json();
+  return body.results.map((r) => ({
+    id: r.id,
+    title: r.title,
+    size: r.extensions?.fileSize,
+  }));
+}

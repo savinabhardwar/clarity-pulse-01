@@ -1,0 +1,26 @@
+{
+  "_comment": "Jira project key -> Confluence Folder ID, both in the 'Group IT Project' space (id 73072653, key ~7120202dfd483b836541bdb0895deed4dba6c2). Used by scripts/confluence-doc-sync (backfill + webhook) to route ticket attachments into the right project folder. Keep in sync with scripts/jira-sync/fetch-jira-rest.mjs's JIRA_PROJECTS list -- add new projects to both at once.",
+  "spaceId": "73072653",
+  "projects": {
+    "ACX": { "name": "ACX", "folderId": "368345089" },
+    "QIP": { "name": "QIP", "folderId": "255688719" },
+    "LT": { "name": "Line Tester", "folderId": "545456131" },
+    "PBX": { "name": "PBX Manager", "folderId": "253100033" },
+    "AMY": { "name": "17E Pro (Amy)", "folderId": "511737862" },
+    "CX": { "name": "CX Omni", "folderId": "437977089" },
+    "CP": { "name": "CX Pass", "folderId": "512393217" },
+    "AA": { "name": "Agent Assist", "folderId": "286588931" },
+    "KH": { "name": "Knowledge Hub", "folderId": "355500033" },
+    "AV": { "name": "Avani", "folderId": "559841281" },
+    "KA": { "name": "Keyboardless Agent", "folderId": "512360449" },
+    "UM": { "name": "Usage Monitoring", "folderId": "511541252" },
+    "FR": { "name": "Forecasting", "folderId": "539656214" },
+    "TEAM": { "name": "Team-PixelBlinders", "folderId": "583794690" },
+    "TI": { "name": "Team - Infrastructure", "folderId": "583827457" },
+    "TEAMSANKYA": { "name": "Team Sankya", "folderId": "583860225" },
+    "TT": { "name": "Team - Telephony", "folderId": "583892993" },
+    "TRG": { "name": "Team RUMA GPT", "folderId": "583827461" },
+    "BL": { "name": "BL", "folderId": "583925761" },
+    "MR": { "name": "MR", "folderId": "583958529" }
+  }
+}
