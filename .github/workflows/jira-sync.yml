@@ -2,23 +2,17 @@ name: Jira sync
 
 on:
   schedule:
-    # Target: 01:00 IST daily (IST = UTC+5:30, no DST), i.e. 19:30 UTC the
-    # previous day. NOT set to 19:30 UTC directly -- GitHub's
-    # scheduled-workflow queue for this repo has a real, stable queuing
-    # delay that has grown over time. Re-measured 2026-09-13 through
-    # 2026-09-18 with the cron firing at 01:40 UTC: actual executions
-    # landed 06:34-06:58 UTC, i.e. ~4h54m-5h18m late (avg ~5h01m) -- up
-    # from the ~2h49m average delay observed when this schedule was first
-    # tuned (2026-07-29 - 2026-08-05), when it targeted 10:00 IST instead.
-    # Firing at 14:29 UTC (~5h01m ahead of the 19:30 UTC target) lands
-    # actual execution close to 19:30 UTC / 01:00 IST given the current
-    # delay. This is an empirical compensation, not a guarantee -- the
-    # delay has already drifted once and will likely drift again, so if
-    # sync data starts looking stale, re-measure and re-adjust (see run
-    # history:
-    # `gh api repos/OWNER/REPO/actions/workflows/jira-sync.yml/runs` and
-    # compare each schedule-triggered run's created_at against 19:30 UTC).
-    - cron: "29 14 * * *"
+    # Target: sync once a day, as soon as possible after 01:00 IST
+    # (19:30 UTC). GitHub's scheduled-workflow queue delays this repo's
+    # cron unpredictably -- measured Oct-Dec 2026 against a 14:29 UTC
+    # cron, runs landed anywhere from ~3h to ~14h late, and the 1 Dec
+    # 2026 firing never ran at all, leaving the dashboard on the previous
+    # sprint for a day. No single cron time can absorb that, so this fires
+    # every 3 hours and the "Decide whether to sync" step below
+    # (scripts/jira-sync/should-run.mjs) lets only the first firing that
+    # lands after the latest 01:00 IST mark actually sync; the rest exit
+    # in under a minute. Manual dispatches always sync.
+    - cron: "29 */3 * * *"
   workflow_dispatch:
     inputs:
       sync_type:
@@ -58,7 +52,19 @@ jobs:
       - name: Install dependencies
         run: npm ci --omit=dev
 
+      - name: Decide whether to sync
+        id: guard
+        env:
+          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            node scripts/jira-sync/should-run.mjs
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run Jira -> Supabase sync
+        if: steps.guard.outputs.run == 'true'
         env:
           JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
           JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
