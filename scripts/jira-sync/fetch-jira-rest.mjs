@@ -297,7 +297,9 @@ async function fetchAllWorklogs(issueKey) {
           { headers: { Authorization: authHeader(), Accept: "application/json" } },
         );
         if (!res.ok) {
-          const err = new Error(`Jira worklog fetch failed for ${issueKey}: ${res.status} ${await res.text()}`);
+          const err = new Error(
+            `Jira worklog fetch failed for ${issueKey}: ${res.status} ${await res.text()}`,
+          );
           err.status = res.status;
           throw err;
         }

@@ -36,7 +36,10 @@ export async function fetchIssuesWithAttachments(projectName) {
         }
         return res.json();
       },
-      { label: `Jira search(${projectName})`, isRetryable: (err) => isRetryableHttpStatus(err.status) },
+      {
+        label: `Jira search(${projectName})`,
+        isRetryable: (err) => isRetryableHttpStatus(err.status),
+      },
     );
     for (const issue of body.issues) {
       issues.push({
@@ -69,6 +72,9 @@ export async function downloadAttachment(attachmentId) {
       }
       return Buffer.from(await res.arrayBuffer());
     },
-    { label: `downloadAttachment(${attachmentId})`, isRetryable: (err) => isRetryableHttpStatus(err.status) },
+    {
+      label: `downloadAttachment(${attachmentId})`,
+      isRetryable: (err) => isRetryableHttpStatus(err.status),
+    },
   );
 }

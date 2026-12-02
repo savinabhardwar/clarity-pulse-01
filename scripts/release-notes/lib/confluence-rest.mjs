@@ -134,7 +134,11 @@ export async function uploadAttachment(pageId, filename, bytes, mimeType) {
   return withRetry(
     async () => {
       const form = new FormData();
-      form.append("file", new Blob([bytes], { type: mimeType || "application/octet-stream" }), filename);
+      form.append(
+        "file",
+        new Blob([bytes], { type: mimeType || "application/octet-stream" }),
+        filename,
+      );
       form.append("minorEdit", "true");
       const res = await fetch(`${JIRA_BASE}/wiki/rest/api/content/${pageId}/child/attachment`, {
         method: "POST",
@@ -143,7 +147,9 @@ export async function uploadAttachment(pageId, filename, bytes, mimeType) {
       });
       if (!res.ok) {
         const text = await res.text();
-        const err = new Error(`Confluence uploadAttachment(${pageId}, ${filename}) failed: ${res.status} ${text}`);
+        const err = new Error(
+          `Confluence uploadAttachment(${pageId}, ${filename}) failed: ${res.status} ${text}`,
+        );
         err.status = res.status;
         throw err;
       }
@@ -157,9 +163,12 @@ export async function uploadAttachment(pageId, filename, bytes, mimeType) {
 }
 
 export async function getPageAttachments(pageId) {
-  const res = await fetch(`${JIRA_BASE}/wiki/rest/api/content/${pageId}/child/attachment?limit=200`, {
-    headers: { Authorization: authHeader(), Accept: "application/json" },
-  });
+  const res = await fetch(
+    `${JIRA_BASE}/wiki/rest/api/content/${pageId}/child/attachment?limit=200`,
+    {
+      headers: { Authorization: authHeader(), Accept: "application/json" },
+    },
+  );
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Confluence getPageAttachments(${pageId}) failed: ${res.status} ${text}`);

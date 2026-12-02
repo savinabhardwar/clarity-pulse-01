@@ -75,7 +75,11 @@ function linkedFilenames(storageHtml) {
   let m;
   while ((m = re.exec(storageHtml ?? ""))) {
     names.add(
-      m[1].replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"),
+      m[1]
+        .replace(/&quot;/g, '"')
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&"),
     );
   }
   return names;
@@ -120,7 +124,9 @@ async function getOrCreatePage(folderId, issueKey, title) {
     // re-fetch and retry a loose match rather than treating this as fatal.
     if (!/already exists/i.test(err.message)) throw err;
     const retried = await getFolderChildPages(folderId);
-    const looseMatch = retried.find((p) => p.title.trim().toLowerCase() === title.trim().toLowerCase());
+    const looseMatch = retried.find(
+      (p) => p.title.trim().toLowerCase() === title.trim().toLowerCase(),
+    );
     if (looseMatch) return looseMatch.id;
     const prefixMatch = retried.find((p) => p.title.startsWith(`${issueKey}:`));
     if (prefixMatch) return prefixMatch.id;
@@ -164,7 +170,8 @@ async function syncIssue(folderId, issue, stats) {
 
   // Link only files that really are on the page, so a failed upload can't
   // leave a dangling link; it gets linked on the next (idempotent) run.
-  if (present.size > 0) await ensureBodyListsAttachments(pageId, issue.key, [...present], title, stats);
+  if (present.size > 0)
+    await ensureBodyListsAttachments(pageId, issue.key, [...present], title, stats);
 }
 
 async function main() {
