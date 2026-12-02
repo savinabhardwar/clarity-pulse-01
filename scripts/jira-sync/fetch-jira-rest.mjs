@@ -11,6 +11,7 @@ import { writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { withRetry, isRetryableHttpStatus } from "./lib/retry.mjs";
+import { pickActiveSprint } from "./lib/active-sprint.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CACHE_DIR = path.join(__dirname, "cache");
@@ -178,7 +179,10 @@ async function fetchTrackedSprints() {
     // sync.mjs's is_tracked flip only touches projects present in this
     // run's list, so the project's previously-tracked sprint (and its
     // tickets) are simply left alone until a real new sprint shows up.
-    const active = sprints.find((s) => s.state === "active");
+    // pickActiveSprint also returns null for an "active" sprint whose end
+    // date is weeks behind (an abandoned board nobody closed) -- see
+    // lib/active-sprint.mjs.
+    const active = pickActiveSprint(sprints);
     if (!active) continue;
     tracked.push({
       jiraProjectKey: p.key,
