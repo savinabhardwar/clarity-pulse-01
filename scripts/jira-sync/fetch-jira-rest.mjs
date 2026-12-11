@@ -53,6 +53,7 @@ export const JIRA_PROJECTS = [
   // instead of this one. Using the key here disambiguates unambiguously.
   { key: "MR", name: "MR" },
   { key: "FR", name: "Forecasting" },
+  { key: "TP", name: "Training Platform" },
 ];
 
 function authHeader() {
