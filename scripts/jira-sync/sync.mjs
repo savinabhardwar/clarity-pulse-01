@@ -57,6 +57,7 @@ const JIRA_PROJECTS = [
   { key: "BL", name: "BL" }, // Jira's real project name has a trailing space ("Billing ") -- see fetch-jira-rest.mjs
   { key: "MR", name: "MR" }, // see fetch-jira-rest.mjs -- disambiguates from the stale "MI" project of the same name
   { key: "FR", name: "Forecasting" },
+  { key: "TP", name: "Training Platform" },
 ];
 
 function statusCategoryKeyToDb(key) {
