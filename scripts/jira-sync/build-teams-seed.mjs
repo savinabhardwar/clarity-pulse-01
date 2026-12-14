@@ -25,6 +25,7 @@ const PROJECT_NAMES = {
   BL: "Billing",
   MR: "MI Reporting",
   FR: "Forecasting",
+  TP: "Training Platform",
 };
 
 const people = counts.map((c) => {

@@ -22,6 +22,7 @@ const JIRA_API_TOKEN = process.env.JIRA_API_TOKEN;
 const SPRINT_FIELD = process.env.JIRA_SPRINT_FIELD || "customfield_10020";
 const QA_ASSIGNEE_FIELD = process.env.JIRA_QA_ASSIGNEE_FIELD || "customfield_10690";
 const QA_PLANNED_HOURS_FIELD = process.env.JIRA_QA_PLANNED_HOURS_FIELD || "customfield_10691";
+const CO_ASSIGNEE_FIELD = process.env.JIRA_CO_ASSIGNEE_FIELD || "customfield_10757";
 
 export const JIRA_PROJECTS = [
   { key: "TEAM", name: "Team-PixelBlinders" },
@@ -53,6 +54,7 @@ export const JIRA_PROJECTS = [
   // instead of this one. Using the key here disambiguates unambiguously.
   { key: "MR", name: "MR" },
   { key: "FR", name: "Forecasting" },
+  { key: "TP", name: "Training Platform" },
 ];
 
 function authHeader() {
@@ -128,6 +130,12 @@ function slimIssue(issue) {
     // *_seconds column.
     qaPlannedHours:
       typeof f[QA_PLANNED_HOURS_FIELD] === "number" ? f[QA_PLANNED_HOURS_FIELD] : null,
+    // Jira Standard has no native multi-assignee support -- "Co-Assignee"
+    // (customfield_10757, multi-user picker) fills that gap. Array field:
+    // empty/null on issues where it's unset.
+    coAssignees: Array.isArray(f[CO_ASSIGNEE_FIELD])
+      ? f[CO_ASSIGNEE_FIELD].map((u) => ({ accountId: u.accountId, name: u.displayName }))
+      : [],
     parent: f.parent
       ? {
           key: f.parent.key,
@@ -284,6 +292,7 @@ const IN_WINDOW_FIELDS = [
   // to request everywhere: null on issues where they're unset.
   QA_ASSIGNEE_FIELD,
   QA_PLANNED_HOURS_FIELD,
+  CO_ASSIGNEE_FIELD,
 ];
 
 async function fetchAllWorklogs(issueKey) {
