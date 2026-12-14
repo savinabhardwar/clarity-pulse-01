@@ -57,6 +57,7 @@ const JIRA_PROJECTS = [
   { key: "BL", name: "BL" }, // Jira's real project name has a trailing space ("Billing ") -- see fetch-jira-rest.mjs
   { key: "MR", name: "MR" }, // see fetch-jira-rest.mjs -- disambiguates from the stale "MI" project of the same name
   { key: "FR", name: "Forecasting" },
+  { key: "TP", name: "Training Platform" },
 ];
 
 function statusCategoryKeyToDb(key) {
@@ -168,6 +169,7 @@ async function run({ syncType = "manual", asOf = new Date() } = {}) {
         issue.assignee,
         issue.reporter,
         issue.qaAssignee,
+        ...(issue.coAssignees || []),
         ...(issue.worklogs || []).map((w) => ({
           accountId: w.authorAccountId,
           name: w.authorName,
@@ -450,6 +452,9 @@ async function run({ syncType = "manual", asOf = new Date() } = {}) {
         : null,
       qa_planned_seconds:
         typeof t.qaPlannedHours === "number" ? Math.round(t.qaPlannedHours * 3600) : null,
+      co_assignee_person_ids: (t.coAssignees || [])
+        .map((p) => personIdByAccount.get(p.accountId))
+        .filter(Boolean),
       original_estimate_seconds: t.estimateSeconds,
       remaining_estimate_seconds: t.remainingSeconds,
       time_spent_seconds: t.spentSeconds || 0,
@@ -474,6 +479,7 @@ async function run({ syncType = "manual", asOf = new Date() } = {}) {
         "reporter_person_id",
         "qa_assignee_person_id",
         "qa_planned_seconds",
+        "co_assignee_person_ids",
         "original_estimate_seconds",
         "remaining_estimate_seconds",
         "time_spent_seconds",
