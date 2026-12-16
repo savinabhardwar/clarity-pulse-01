@@ -26,7 +26,7 @@
 // never updates an existing snapshot (see the unique constraint).
 import pg from "pg";
 import { pathToFileURL } from "node:url";
-import { workdaysBetween } from "./lib/workdays.mjs";
+import { istDayStart, workdaysBetween } from "./lib/workdays.mjs";
 
 const OVERSIZED_TICKET_SECONDS = 35 * 3600; // 5 workdays at this org's 7h/day sprint policy
 const SPRINT_DAILY_HOURS = 7; // mirrors SPRINT_DAILY_HOURS in eng-data.ts
@@ -274,6 +274,7 @@ function computeForPerson({
   commentsInWindow,
   ticketMetaById,
   sprintStart,
+  windowStart,
   sprintEnd,
   nameBySprintId,
   leaveByPersonDay,
@@ -336,7 +337,7 @@ function computeForPerson({
       (w) =>
         w.author_person_id === personId &&
         sizedIds.has(w.ticket_id) &&
-        w.started_at >= sprintStart &&
+        w.started_at >= windowStart &&
         w.started_at <= sprintEnd,
     )
     .reduce((s, w) => s + w.seconds, 0);
@@ -359,7 +360,7 @@ function computeForPerson({
       (w) =>
         w.author_person_id === personId &&
         qaOwnedIds.has(w.ticket_id) &&
-        w.started_at >= sprintStart &&
+        w.started_at >= windowStart &&
         w.started_at <= sprintEnd,
     )
     .reduce((s, w) => s + w.seconds, 0);
@@ -420,7 +421,7 @@ function computeForPerson({
       .filter(
         (w) =>
           w.author_person_id === personId &&
-          w.started_at >= sprintStart &&
+          w.started_at >= windowStart &&
           w.started_at <= sprintEnd,
       )
       .map((w) => w.ticket_id),
@@ -444,7 +445,7 @@ function computeForPerson({
     (t) =>
       t.status_category === "done" &&
       t.resolved_at &&
-      t.resolved_at >= sprintStart &&
+      t.resolved_at >= windowStart &&
       t.resolved_at <= sprintEnd,
   );
   let matchedSeconds = 0;
@@ -580,6 +581,10 @@ export async function snapshotClosedSprints(databaseUrl) {
     for (const sprint of closedSprints) {
       const sprintStart = sprint.start;
       const sprintEnd = sprint.end;
+      // When work started counting: the whole first day, however late the
+      // sprint was started in Jira. sprintStart stays the raw value because
+      // it's the key rows are matched and stored on.
+      const windowStart = istDayStart(sprintStart);
 
       const { rows: tickets } = await pool.query(
         `select id, jira_key, summary, assignee_person_id, qa_assignee_person_id, qa_planned_seconds, epic_id, status_category, is_blocked, original_estimate_seconds, remaining_estimate_seconds,
@@ -602,7 +607,7 @@ export async function snapshotClosedSprints(databaseUrl) {
         `select w.ticket_id, w.author_person_id, w.started_at, w.seconds
          from worklogs w
          where w.started_at >= $1 and w.started_at <= $2`,
-        [sprintStart, sprintEnd],
+        [windowStart, sprintEnd],
       );
       // Unscoped by date -- used both for hygiene's hasWorklog check
       // ("was this ticket ever logged against", not "logged against
@@ -630,7 +635,7 @@ export async function snapshotClosedSprints(databaseUrl) {
          join tickets tk on tk.id = tc.ticket_id
          where tk.sprint_id in (select id from sprints where start_date = $1)
            and tc.created_at >= $2 and tc.created_at <= $3`,
-        [sprintStart, sprintStart, sprintEnd],
+        [sprintStart, windowStart, sprintEnd],
       );
       // Leave recorded for this window (planning_availability rows
       // overlapping it) -- reduces the flat pace expectation per day,
@@ -653,6 +658,7 @@ export async function snapshotClosedSprints(databaseUrl) {
             commentsInWindow,
             ticketMetaById,
             sprintStart,
+            windowStart,
             sprintEnd,
             nameBySprintId,
             leaveByPersonDay,
@@ -716,7 +722,11 @@ export async function snapshotClosedSprints(databaseUrl) {
         ticketsByProject.get(projectId).push(t);
       }
       for (const [projectId, projectTickets] of ticketsByProject) {
-        const s = computeForProject({ tickets: projectTickets, sprintStart, sprintEnd });
+        const s = computeForProject({
+          tickets: projectTickets,
+          sprintStart: windowStart,
+          sprintEnd,
+        });
         await pool.query(
           `insert into project_sprint_summaries
              (project_id, sprint_start, sprint_end, tickets_total, tickets_completed, hours_estimated, hours_logged, spillover_tickets)
