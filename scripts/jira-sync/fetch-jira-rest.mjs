@@ -23,6 +23,7 @@ const SPRINT_FIELD = process.env.JIRA_SPRINT_FIELD || "customfield_10020";
 const QA_ASSIGNEE_FIELD = process.env.JIRA_QA_ASSIGNEE_FIELD || "customfield_10690";
 const QA_PLANNED_HOURS_FIELD = process.env.JIRA_QA_PLANNED_HOURS_FIELD || "customfield_10691";
 const CO_ASSIGNEE_FIELD = process.env.JIRA_CO_ASSIGNEE_FIELD || "customfield_10757";
+const CO_ASSIGNEE_HOURS_FIELD = process.env.JIRA_CO_ASSIGNEE_HOURS_FIELD || "customfield_10790";
 
 export const JIRA_PROJECTS = [
   { key: "TEAM", name: "Team-PixelBlinders" },
@@ -136,6 +137,9 @@ function slimIssue(issue) {
     coAssignees: Array.isArray(f[CO_ASSIGNEE_FIELD])
       ? f[CO_ASSIGNEE_FIELD].map((u) => ({ accountId: u.accountId, name: u.displayName }))
       : [],
+    // "Co-Assignee Hours" -- plain hours, like QA Planned Hours above.
+    coAssigneeHours:
+      typeof f[CO_ASSIGNEE_HOURS_FIELD] === "number" ? f[CO_ASSIGNEE_HOURS_FIELD] : null,
     parent: f.parent
       ? {
           key: f.parent.key,
@@ -293,6 +297,7 @@ const IN_WINDOW_FIELDS = [
   QA_ASSIGNEE_FIELD,
   QA_PLANNED_HOURS_FIELD,
   CO_ASSIGNEE_FIELD,
+  CO_ASSIGNEE_HOURS_FIELD,
 ];
 
 async function fetchAllWorklogs(issueKey) {
