@@ -455,6 +455,8 @@ async function run({ syncType = "manual", asOf = new Date() } = {}) {
       co_assignee_person_ids: (t.coAssignees || [])
         .map((p) => personIdByAccount.get(p.accountId))
         .filter(Boolean),
+      co_assignee_planned_seconds:
+        typeof t.coAssigneeHours === "number" ? Math.round(t.coAssigneeHours * 3600) : null,
       original_estimate_seconds: t.estimateSeconds,
       remaining_estimate_seconds: t.remainingSeconds,
       time_spent_seconds: t.spentSeconds || 0,
@@ -480,6 +482,7 @@ async function run({ syncType = "manual", asOf = new Date() } = {}) {
         "qa_assignee_person_id",
         "qa_planned_seconds",
         "co_assignee_person_ids",
+        "co_assignee_planned_seconds",
         "original_estimate_seconds",
         "remaining_estimate_seconds",
         "time_spent_seconds",
