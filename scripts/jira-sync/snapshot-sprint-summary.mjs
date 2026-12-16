@@ -27,6 +27,7 @@
 import pg from "pg";
 import { pathToFileURL } from "node:url";
 import { istDayStart, workdaysBetween } from "./lib/workdays.mjs";
+import { QA_ROW_SUFFIX, withRoleWork } from "./lib/role-work.mjs";
 
 const OVERSIZED_TICKET_SECONDS = 35 * 3600; // 5 workdays at this org's 7h/day sprint policy
 const SPRINT_DAILY_HOURS = 7; // mirrors SPRINT_DAILY_HOURS in eng-data.ts
@@ -270,6 +271,7 @@ function computeForPerson({
   tickets,
   worklogs,
   allWorklogsForTickets,
+  roleWork,
   comments,
   commentsInWindow,
   ticketMetaById,
@@ -286,7 +288,12 @@ function computeForPerson({
   // concept; it's whichever board's sprint this person was actually
   // assigned to. Undefined when they had nothing assigned at all, in
   // which case the caller skips inserting a row entirely.
-  const sprintName = owned.length > 0 ? (nameBySprintId.get(owned[0].sprint_id) ?? null) : null;
+  // This person's rows after splitting each ticket by role: their own tickets
+  // plus the ones they QA or co-assign, each with their own planned hours and
+  // worklogs. Hours and pace use these; the quality scores below stay on `owned`.
+  const roleOwned = roleWork.tickets.filter((t) => t.assignee_person_id === personId);
+  const firstTicket = owned[0] ?? roleOwned[0];
+  const sprintName = firstTicket ? (nameBySprintId.get(firstTicket.sprint_id) ?? null) : null;
   // allocatedHours/loggedHours count BOTH open and done tickets this
   // sprint -- hours logged on something finished are still real work
   // done this sprint. A done ticket contributes its ORIGINAL estimate
@@ -296,11 +303,12 @@ function computeForPerson({
   // it's done. Blocked tickets are excluded outright -- not actionable
   // regardless of effort, so they shouldn't count as capacity someone is
   // failing to use. Mirrors computeSprintHours in eng-data.ts.
-  const sized = owned.filter(
+  const sizedRoles = roleOwned.filter(
     (t) => (t.original_estimate_seconds ?? 0) <= OVERSIZED_TICKET_SECONDS && !t.is_blocked,
   );
-  const sizedIds = new Set(sized.map((t) => t.id));
-  const doneIds = new Set(owned.filter((t) => t.status_category === "done").map((t) => t.id));
+  // QA rows have their own stored columns (qaAllocatedHours/qaLoggedHours below).
+  const sized = sizedRoles.filter((t) => !t.id.endsWith(QA_ROW_SUFFIX));
+  const doneIds = new Set(roleOwned.filter((t) => t.status_category === "done").map((t) => t.id));
 
   // A ticket carried over from a prior sprint has already had some of
   // its original estimate burned down there -- allocatedHours for THIS
@@ -313,11 +321,11 @@ function computeForPerson({
   // "committed to this sprint" total, not something that shrinks as the
   // sprint progresses. Mirrors computeSprintHours in eng-data.ts.
   const totalLoggedByTicket = new Map();
-  for (const w of allWorklogsForTickets) {
+  for (const w of roleWork.allWorklogs) {
     totalLoggedByTicket.set(w.ticket_id, (totalLoggedByTicket.get(w.ticket_id) ?? 0) + w.seconds);
   }
   const loggedThisSprintByTicket = new Map();
-  for (const w of worklogs) {
+  for (const w of roleWork.worklogs) {
     loggedThisSprintByTicket.set(
       w.ticket_id,
       (loggedThisSprintByTicket.get(w.ticket_id) ?? 0) + w.seconds,
@@ -332,39 +340,34 @@ function computeForPerson({
       const loggedBeforeSprint = Math.max(loggedAllTime - loggedThisSprint, 0);
       return s + Math.max(original - loggedBeforeSprint, 0);
     }, 0) / 3600;
-  const loggedSeconds = worklogs
-    .filter(
-      (w) =>
-        w.author_person_id === personId &&
-        sizedIds.has(w.ticket_id) &&
-        w.started_at >= windowStart &&
-        w.started_at <= sprintEnd,
-    )
-    .reduce((s, w) => s + w.seconds, 0);
-  const loggedHours = loggedSeconds / 3600;
+  const loggedHoursOn = (rows) => {
+    const ids = new Set(rows.map((t) => t.id));
+    return (
+      roleWork.worklogs
+        .filter(
+          (w) =>
+            w.author_person_id === personId &&
+            ids.has(w.ticket_id) &&
+            w.started_at >= windowStart &&
+            w.started_at <= sprintEnd,
+        )
+        .reduce((s, w) => s + w.seconds, 0) / 3600
+    );
+  };
+  // Own plus co-assigned tickets. Logged hours + QA logged hours is the total
+  // pace is judged on.
+  const loggedHours = loggedHoursOn(sized);
 
-  // QA-side counterpart to allocatedHours/loggedHours above, keyed off
-  // qa_assignee_person_id instead of assignee_person_id -- the same
-  // ticket can contribute to BOTH a dev's and a QA person's row (e.g. one
-  // ticket, Shreya as Assignee + Kiran as QA Assignee), and one person can
-  // have both if they did dev work on their own tickets and QA'd someone
-  // else's this sprint. Unlike allocatedHours, this does NOT pro-rate for
-  // spillover from earlier sprints -- QA Planned Hours is a small, per-
-  // ticket number set once, not something meaningfully "already burned
-  // down" the way a multi-day dev estimate can be.
-  const qaOwned = tickets.filter((t) => t.qa_assignee_person_id === personId && !t.is_blocked);
-  const qaAllocatedHours = qaOwned.reduce((s, t) => s + (t.qa_planned_seconds ?? 0), 0) / 3600;
-  const qaOwnedIds = new Set(qaOwned.map((t) => t.id));
-  const qaLoggedSeconds = worklogs
-    .filter(
-      (w) =>
-        w.author_person_id === personId &&
-        qaOwnedIds.has(w.ticket_id) &&
-        w.started_at >= windowStart &&
-        w.started_at <= sprintEnd,
-    )
-    .reduce((s, w) => s + w.seconds, 0);
-  const qaLoggedHours = qaLoggedSeconds / 3600;
+  // QA work on someone else's ticket, stored separately from the hours above.
+  // Unlike allocatedHours, this does NOT pro-rate for spillover from earlier
+  // sprints -- QA Planned Hours is a small, per-ticket number set once, not
+  // something meaningfully "already burned down" the way a multi-day dev
+  // estimate can be. Someone who QAs their own ticket has those hours in
+  // allocatedHours/loggedHours already.
+  const qaOwned = sizedRoles.filter((t) => t.id.endsWith(QA_ROW_SUFFIX));
+  const qaAllocatedHours =
+    qaOwned.reduce((s, t) => s + (t.original_estimate_seconds ?? 0), 0) / 3600;
+  const qaLoggedHours = loggedHoursOn(qaOwned);
 
   // Same pace formula as computePaceScore + computeExpectedHoursByNow in
   // eng-data.ts: logged hours vs a FLAT, person-independent expectation
@@ -380,7 +383,10 @@ function computeForPerson({
     sprintEnd,
     leaveByPersonDay?.get(personId),
   );
-  const paceScore = Math.min(100, Math.round((loggedHours / Math.max(expectedByNow, 1)) * 100));
+  const paceScore = Math.min(
+    100,
+    Math.round(((loggedHours + qaLoggedHours) / Math.max(expectedByNow, 1)) * 100),
+  );
 
   // Jira Hygiene: multi-criteria check via ticketHygieneGaps, across
   // every ticket owned this sprint (open AND done -- `tickets` here was
@@ -473,7 +479,7 @@ function computeForPerson({
   // actually ended.
   let jiraQualifies = false;
   let jiraStatusTag = null;
-  if (owned.length === 0 && qaOwned.length === 0) {
+  if (owned.length === 0 && roleOwned.length === 0) {
     jiraStatusTag = "Nothing assigned this sprint";
   } else {
     const wip = owned.filter((t) => t.status_category === "indeterminate");
@@ -559,6 +565,9 @@ function computeForProject({ tickets, sprintStart, sprintEnd }) {
   };
 }
 
+// Exported for tests.
+export { computeForPerson };
+
 export async function snapshotClosedSprints(databaseUrl) {
   const { Pool } = pg;
   const pool = new Pool({
@@ -587,7 +596,7 @@ export async function snapshotClosedSprints(databaseUrl) {
       const windowStart = istDayStart(sprintStart);
 
       const { rows: tickets } = await pool.query(
-        `select id, jira_key, summary, assignee_person_id, qa_assignee_person_id, qa_planned_seconds, epic_id, status_category, is_blocked, original_estimate_seconds, remaining_estimate_seconds,
+        `select id, jira_key, summary, assignee_person_id, qa_assignee_person_id, qa_planned_seconds, co_assignee_person_ids, co_assignee_planned_seconds, epic_id, status_category, is_blocked, original_estimate_seconds, remaining_estimate_seconds,
                 time_spent_seconds, resolved_at, updated_at, created_at, sprint_id
          from tickets
          where sprint_id in (select id from sprints where start_date = $1)`,
@@ -616,7 +625,7 @@ export async function snapshotClosedSprints(databaseUrl) {
       // (original estimate minus ALL-TIME logged, so seconds is needed
       // here too).
       const { rows: allWorklogsForTickets } = await pool.query(
-        `select w.ticket_id, w.seconds from worklogs w
+        `select w.ticket_id, w.author_person_id, w.seconds from worklogs w
          join tickets tk on tk.id = w.ticket_id
          where tk.sprint_id in (select id from sprints where start_date = $1)`,
         [sprintStart],
@@ -646,6 +655,18 @@ export async function snapshotClosedSprints(databaseUrl) {
         [sprintStart, sprintEnd],
       );
       const leaveByPersonDay = buildLeaveByPersonDay(leaveRows);
+      // Split on all-time worklogs so a role row exists whenever that person ever
+      // logged on the ticket, then retag the sprint-window ones the same way.
+      const { done: roleTickets, worklogs: roleAllWorklogs } = withRoleWork({
+        open: [],
+        done: tickets,
+        worklogs: allWorklogsForTickets,
+      });
+      const roleWork = {
+        tickets: roleTickets,
+        allWorklogs: roleAllWorklogs,
+        worklogs: withRoleWork({ open: [], done: tickets, worklogs }).worklogs,
+      };
 
       const summaryRows = people
         .map((p) => {
@@ -654,6 +675,7 @@ export async function snapshotClosedSprints(databaseUrl) {
             tickets,
             worklogs,
             allWorklogsForTickets,
+            roleWork,
             comments,
             commentsInWindow,
             ticketMetaById,
