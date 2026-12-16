@@ -1,4 +1,4 @@
-import { workdaysBetween } from "./workdays.mjs";
+import { istDayStart, workdaysBetween } from "./workdays.mjs";
 
 // 7h/workday -> 70h per person per 2-week (10-workday) sprint -- this org's
 // actual capacity policy (see supabase/migrations/0029_sprint_scoped_hours.sql
@@ -140,7 +140,7 @@ export function computeMetrics({
       const sprint = sprintByProject.get(t.project);
       if (!sprint) return true;
       const started = new Date(wl.started);
-      return started >= toDate(sprint.startDate) && started <= asOf;
+      return started >= istDayStart(sprint.startDate) && started <= asOf;
     }
     for (const t of tickets) {
       for (const wl of t.worklogs || []) {

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { makePool, upsert, insertMany, replaceComputed } from "./lib/db.mjs";
 import { computeMetrics } from "./lib/metrics.mjs";
+import { istDayStart } from "./lib/workdays.mjs";
 import { clusterTicketTitles } from "./lib/dedup-titles.mjs";
 import { withRetry, isRetryablePgError } from "./lib/retry.mjs";
 
@@ -808,7 +809,7 @@ async function run({ syncType = "manual", asOf = new Date() } = {}) {
       const projectKey = h.key.split("-")[0];
       const sprintStart = currentSprintStartByProjectKey.get(projectKey);
       if (!sprintStart || !h.resolutiondate) return true;
-      return new Date(h.resolutiondate) >= new Date(sprintStart);
+      return new Date(h.resolutiondate) >= istDayStart(sprintStart);
     });
 
     await pool.query("delete from project_features");
