@@ -61,8 +61,8 @@ export async function purgeClosedSprintTickets(databaseUrl) {
        from sprints s
        where s.end_date < now() - make_interval(days => $1)
          and s.is_tracked = false
-         and exists (select 1 from person_sprint_summaries pss where pss.sprint_start = s.start_date)
-         and exists (select 1 from project_sprint_summaries pjs where pjs.sprint_start = s.start_date)
+         and exists (select 1 from person_sprint_summaries pss where date_trunc('second', pss.sprint_start) = date_trunc('second', s.start_date))
+         and exists (select 1 from project_sprint_summaries pjs where date_trunc('second', pjs.sprint_start) = date_trunc('second', s.start_date))
          and exists (select 1 from tickets tk where tk.sprint_id = s.id)`,
       [GRACE_DAYS],
     );

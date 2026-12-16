@@ -96,6 +96,9 @@ function expectedHoursThroughSprintEnd(sprintStart, sprintEnd, leaveHoursByDay) 
 // all. Both inserts below are idempotent (on conflict do nothing), so
 // re-running person-snapshotting for an already-snapshotted sprint here
 // is a harmless no-op.
+//
+// Compared to the second: Jira can re-report a sprint's start without its
+// milliseconds after it closes, which once got the same sprint saved twice.
 async function findUnsnapshottedClosedSprints(pool) {
   const { rows } = await pool.query(`
     select s.start_date, max(s.end_date) as end_date
@@ -103,9 +106,11 @@ async function findUnsnapshottedClosedSprints(pool) {
     where s.end_date < now()
     group by s.start_date
     having not exists (
-      select 1 from person_sprint_summaries pss where pss.sprint_start = s.start_date
+      select 1 from person_sprint_summaries pss
+      where date_trunc('second', pss.sprint_start) = date_trunc('second', s.start_date)
     ) or not exists (
-      select 1 from project_sprint_summaries pjs where pjs.sprint_start = s.start_date
+      select 1 from project_sprint_summaries pjs
+      where date_trunc('second', pjs.sprint_start) = date_trunc('second', s.start_date)
     )
     order by s.start_date
   `);
@@ -527,6 +532,7 @@ function computeForPerson({
     loggedHours: Math.round(loggedHours * 10) / 10,
     qaAllocatedHours: Math.round(qaAllocatedHours * 10) / 10,
     qaLoggedHours: Math.round(qaLoggedHours * 10) / 10,
+    expectedHours: expectedByNow,
     jiraQualifies,
     jiraStatusTag,
     sprintName,
@@ -700,8 +706,8 @@ export async function snapshotClosedSprints(databaseUrl) {
           `insert into person_sprint_summaries
              (person_id, sprint_start, sprint_end, pace_score, estimate_score, hygiene_score,
               logging_score, overall_score, allocated_hours, logged_hours, qa_allocated_hours, qa_logged_hours,
-              jira_qualifies, jira_status_tag, sprint_name, overrun_tickets, flagged_comments)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+              jira_qualifies, jira_status_tag, sprint_name, overrun_tickets, flagged_comments, expected_hours)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
            on conflict (person_id, sprint_start) do nothing`,
           [
             s.personId,
@@ -721,6 +727,7 @@ export async function snapshotClosedSprints(databaseUrl) {
             s.sprintName,
             JSON.stringify(s.overrunTickets),
             JSON.stringify(s.flaggedComments),
+            s.expectedHours,
           ],
         );
         totalInserted++;
