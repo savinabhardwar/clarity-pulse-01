@@ -23,7 +23,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { snapshotClosedSprints } from "../snapshot-sprint-summary.mjs";
+import { computeForPerson, snapshotClosedSprints } from "../snapshot-sprint-summary.mjs";
+
+import { withRoleWork } from "../lib/role-work.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENG_DATA_PATH = path.resolve(__dirname, "../../../engineering-ethos/src/lib/eng-data.ts");
@@ -432,4 +434,96 @@ test("live and snapshot scoring agree at the moment a sprint closes", async () =
   const expectedByNow = engData.computeExpectedHoursByNow(sprintStart, now, undefined);
   const livePaceScore = engData.computePaceScore(liveResult.loggedHours, expectedByNow);
   assert.equal(livePaceScore, snapshotResult.paceScore, "paceScore must match at sprint close");
+});
+
+test("QA and co-assignee hours count the same in the snapshot and the live dashboard", async () => {
+  const H = 3600;
+  const sprintStart = new Date("2026-07-27T00:00:00.000Z");
+  const sprintEnd = new Date("2026-08-07T00:00:00.000Z");
+  const base = {
+    summary: "x",
+    sprint_id: "sprint-1",
+    status: "Done",
+    status_category: "done",
+    is_blocked: false,
+    epic_id: "e",
+    time_spent_seconds: 0,
+    resolved_at: null,
+    updated_at: "2026-08-05T00:00:00.000Z",
+    original_estimate_seconds: 8 * H,
+    assignee_person_id: "dev",
+    qa_assignee_person_id: null,
+    qa_planned_seconds: null,
+    co_assignee_person_ids: [],
+    co_assignee_planned_seconds: null,
+  };
+  const tickets = [
+    { ...base, id: "t1", jira_key: "T-1", qa_assignee_person_id: "qa", qa_planned_seconds: 4 * H },
+    {
+      ...base,
+      id: "t2",
+      jira_key: "T-2",
+      co_assignee_person_ids: ["qa", "co"],
+      co_assignee_planned_seconds: 6 * H,
+    },
+    // Dev and QA are the same person: one row, counted once.
+    { ...base, id: "t3", jira_key: "T-3", qa_assignee_person_id: "dev", qa_planned_seconds: 2 * H },
+  ];
+  const log = (ticket_id, author_person_id, h) => ({
+    ticket_id,
+    author_person_id,
+    seconds: h * H,
+    started_at: new Date("2026-08-04T09:00:00.000Z"),
+  });
+  const worklogs = [
+    log("t1", "qa", 3),
+    log("t1", "dev", 5),
+    log("t2", "qa", 2),
+    log("t2", "co", 1),
+    log("t3", "dev", 4),
+  ];
+  const split = withRoleWork({ open: [], done: tickets, worklogs });
+  const snapshot = (personId) =>
+    computeForPerson({
+      personId,
+      tickets,
+      worklogs,
+      allWorklogsForTickets: worklogs,
+      roleWork: {
+        tickets: split.done,
+        worklogs: split.worklogs,
+        allWorklogs: split.worklogs,
+      },
+      comments: [],
+      commentsInWindow: [],
+      ticketMetaById: new Map(),
+      sprintStart,
+      windowStart: sprintStart,
+      sprintEnd,
+      nameBySprintId: new Map([["sprint-1", "S"]]),
+    });
+  const pick = (r) => [r.allocatedHours, r.loggedHours, r.qaAllocatedHours, r.qaLoggedHours];
+  assert.deepEqual(pick(snapshot("qa")), [3, 2, 4, 3]);
+  assert.deepEqual(pick(snapshot("co")), [3, 1, 0, 0]);
+  assert.deepEqual(pick(snapshot("dev")), [26, 9, 0, 0]);
+  assert.equal(snapshot("qa").paceScore, Math.round((5 / 70) * 100));
+  assert.equal(snapshot("co").sprintName, "S");
+
+  const engData = await loadEngData();
+  if (!engData) return;
+  const sprints = [{ id: "sprint-1", start_date: sprintStart.toISOString() }];
+  for (const person of ["qa", "co", "dev"]) {
+    const live = engData.computeSprintHours(
+      [],
+      split.done,
+      sprints,
+      split.worklogs,
+      [],
+      person,
+      new Set(["sprint-1"]),
+    );
+    const s = snapshot(person);
+    assert.equal(live.allocatedHours, s.allocatedHours + s.qaAllocatedHours, `${person} allocated`);
+    assert.equal(live.loggedHours, s.loggedHours + s.qaLoggedHours, `${person} logged`);
+  }
 });
