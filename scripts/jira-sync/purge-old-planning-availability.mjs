@@ -52,7 +52,7 @@ export async function purgeOldPlanningAvailability(databaseUrl) {
              and s.start_date::date <= pa.to_date
              and s.end_date::date >= pa.from_date
              and not exists (
-               select 1 from person_sprint_summaries pss where pss.sprint_start = s.start_date
+               select 1 from person_sprint_summaries pss where date_trunc('second', pss.sprint_start) = date_trunc('second', s.start_date)
              )
          )`,
       [GRACE_DAYS],
