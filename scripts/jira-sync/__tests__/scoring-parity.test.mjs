@@ -105,6 +105,45 @@ function buildFixture() {
       resolved_at: new Date("2026-08-05T00:00:00.000Z"),
       updated_at: "2026-08-05T00:00:00.000Z",
     },
+    // Done, but all its work was logged in a PRIOR sprint -- carried over
+    // and closed now. Dropped from the loggingScore pool, not a miss.
+    {
+      id: "t-done-carried",
+      assignee_person_id: personId,
+      status_category: "done",
+      is_blocked: false,
+      epic_id: "epic-1",
+      original_estimate_seconds: 2 * 3600,
+      remaining_estimate_seconds: 0,
+      time_spent_seconds: 2 * 3600,
+      resolved_at: new Date("2026-07-28T00:00:00.000Z"),
+      updated_at: "2026-07-28T00:00:00.000Z",
+    },
+    // Done with no worklog ever -- "closed without logging", a miss.
+    {
+      id: "t-done-unlogged",
+      assignee_person_id: personId,
+      status_category: "done",
+      is_blocked: false,
+      epic_id: "epic-1",
+      original_estimate_seconds: 1 * 3600,
+      remaining_estimate_seconds: 0,
+      time_spent_seconds: null,
+      resolved_at: new Date("2026-08-04T00:00:00.000Z"),
+      updated_at: "2026-08-04T00:00:00.000Z",
+    },
+    // To Do -- never in the loggingScore pool.
+    {
+      id: "t-todo",
+      assignee_person_id: personId,
+      status_category: "new",
+      is_blocked: false,
+      epic_id: "epic-1",
+      original_estimate_seconds: 3 * 3600,
+      remaining_estimate_seconds: 3 * 3600,
+      resolved_at: null,
+      updated_at: "2026-07-27T00:00:00.000Z",
+    },
   ];
 
   // started_at/created_at as Date objects, not ISO strings -- matches
@@ -152,6 +191,12 @@ function buildFixture() {
       author_person_id: personId,
       started_at: new Date("2026-07-10T00:00:00.000Z"),
       seconds: 4 * 3600,
+    },
+    {
+      ticket_id: "t-done-carried",
+      author_person_id: personId,
+      started_at: new Date("2026-07-20T00:00:00.000Z"),
+      seconds: 2 * 3600,
     },
   ];
   const allWorklogs = [...worklogs, ...priorSprintWorklogs];
@@ -286,7 +331,24 @@ test("live and snapshot scoring agree at the moment a sprint closes", async () =
               owned.length,
           )
         : null;
-    const wipTickets = owned.filter((t) => t.status_category === "indeterminate");
+    // Mirrors the snapshot's loggingPool: every owned ticket except To Do
+    // and Blocked, minus a Done ticket fully logged in an earlier sprint
+    // and a Testing ticket nobody logged on this sprint.
+    const startMs = sprintStart.getTime();
+    const endMs = sprintEnd.getTime();
+    const loggingPool = owned.filter((t) => {
+      if (t.status_category === "new" || t.is_blocked) return false;
+      const dates = allWorklogs
+        .filter((w) => w.ticket_id === t.id)
+        .map((w) => new Date(w.started_at).getTime());
+      const loggedDuring = dates.some((ms) => ms >= startMs && ms <= endMs);
+      if (t.status_category === "done") {
+        const loggedBefore = dates.some((ms) => ms < startMs);
+        return !(loggedBefore && !loggedDuring);
+      }
+      if (t.status === "Testing") return loggedDuring;
+      return true;
+    });
     const loggedTicketIds = new Set(
       worklogs
         .filter(
@@ -298,9 +360,10 @@ test("live and snapshot scoring agree at the moment a sprint closes", async () =
         .map((w) => w.ticket_id),
     );
     const loggingScore =
-      wipTickets.length > 0
+      loggingPool.length > 0
         ? Math.round(
-            (100 * wipTickets.filter((t) => loggedTicketIds.has(t.id)).length) / wipTickets.length,
+            (100 * loggingPool.filter((t) => loggedTicketIds.has(t.id)).length) /
+              loggingPool.length,
           )
         : null;
 
@@ -397,6 +460,13 @@ test("live and snapshot scoring agree at the moment a sprint closes", async () =
     "hygieneScore (multi-criteria) must match",
   );
   assert.equal(liveResult.loggingScore, snapshotResult.loggingScore, "loggingScore must match");
+  // 3 of 4: spillover, oversized, t-done logged; t-done-unlogged missed;
+  // t-done-carried and t-todo out of the pool.
+  assert.equal(
+    snapshotResult.loggingScore,
+    75,
+    "loggingScore pool: all but To Do/Blocked/carried-over",
+  );
 
   // --- estimate accuracy, using engData's own computeSprintEstimateAccuracy
   // -- completedTickets shaped like CompletedTicketRow (id,
