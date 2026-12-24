@@ -430,7 +430,7 @@ function computeForPerson({
   // all logged in an earlier sprint (nothing new to log), and a Testing
   // ticket with no worklog from anyone this sprint. A Done ticket never
   // logged at all still counts -- that's "closed without logging".
-  const startMs = new Date(sprintStart).getTime();
+  const startMs = new Date(windowStart).getTime();
   const endMs = new Date(sprintEnd).getTime();
   const logDatesByTicket = new Map();
   for (const w of allWorklogsForTickets) {
@@ -455,7 +455,7 @@ function computeForPerson({
       .filter(
         (w) =>
           w.author_person_id === personId &&
-          w.started_at >= sprintStart &&
+          w.started_at >= windowStart &&
           w.started_at <= sprintEnd,
       )
       .map((w) => w.ticket_id),
