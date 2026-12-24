@@ -422,11 +422,34 @@ function computeForPerson({
         )
       : null;
 
-  // Logging discipline: of the tickets they were actively working
-  // (in-progress) during this sprint, what fraction have a worklog
-  // logged inside the sprint window -- mirrors computeSprintHours'
-  // loggingScore in eng-data.ts.
-  const wipTickets = owned.filter((t) => t.status_category === "indeterminate");
+  // Logging discipline -- mirrors computeSprintHours' loggingScore in
+  // eng-data.ts. Pool (2026-12-21, user decision): every ticket they own
+  // in this sprint EXCEPT To Do and Blocked, so Done/Testing/Review count
+  // too, not just what was In Progress at close. Two carry-over cases
+  // drop out instead of counting as misses: a Done ticket whose work was
+  // all logged in an earlier sprint (nothing new to log), and a Testing
+  // ticket with no worklog from anyone this sprint. A Done ticket never
+  // logged at all still counts -- that's "closed without logging".
+  const startMs = new Date(windowStart).getTime();
+  const endMs = new Date(sprintEnd).getTime();
+  const logDatesByTicket = new Map();
+  for (const w of allWorklogsForTickets) {
+    const list = logDatesByTicket.get(w.ticket_id);
+    const ms = new Date(w.started_at).getTime();
+    if (list) list.push(ms);
+    else logDatesByTicket.set(w.ticket_id, [ms]);
+  }
+  const loggingPool = owned.filter((t) => {
+    if (t.status_category === "new" || t.is_blocked) return false;
+    const dates = logDatesByTicket.get(t.id) ?? [];
+    const loggedDuring = dates.some((ms) => ms >= startMs && ms <= endMs);
+    if (t.status_category === "done") {
+      const loggedBefore = dates.some((ms) => ms < startMs);
+      return !(loggedBefore && !loggedDuring);
+    }
+    if (t.status === "Testing") return loggedDuring;
+    return true;
+  });
   const ticketsLoggedByPersonInWindow = new Set(
     worklogs
       .filter(
@@ -438,10 +461,10 @@ function computeForPerson({
       .map((w) => w.ticket_id),
   );
   const loggingScore =
-    wipTickets.length > 0
+    loggingPool.length > 0
       ? Math.round(
-          (100 * wipTickets.filter((t) => ticketsLoggedByPersonInWindow.has(t.id)).length) /
-            wipTickets.length,
+          (100 * loggingPool.filter((t) => ticketsLoggedByPersonInWindow.has(t.id)).length) /
+            loggingPool.length,
         )
       : null;
 
@@ -602,7 +625,7 @@ export async function snapshotClosedSprints(databaseUrl) {
       const windowStart = istDayStart(sprintStart);
 
       const { rows: tickets } = await pool.query(
-        `select id, jira_key, summary, assignee_person_id, qa_assignee_person_id, qa_planned_seconds, co_assignee_person_ids, co_assignee_planned_seconds, epic_id, status_category, is_blocked, original_estimate_seconds, remaining_estimate_seconds,
+        `select id, jira_key, summary, assignee_person_id, qa_assignee_person_id, qa_planned_seconds, co_assignee_person_ids, co_assignee_planned_seconds, epic_id, status, status_category, is_blocked, original_estimate_seconds, remaining_estimate_seconds,
                 time_spent_seconds, resolved_at, updated_at, created_at, sprint_id
          from tickets
          where sprint_id in (select id from sprints where start_date = $1)`,
@@ -631,7 +654,7 @@ export async function snapshotClosedSprints(databaseUrl) {
       // (original estimate minus ALL-TIME logged, so seconds is needed
       // here too).
       const { rows: allWorklogsForTickets } = await pool.query(
-        `select w.ticket_id, w.author_person_id, w.seconds from worklogs w
+        `select w.ticket_id, w.author_person_id, w.seconds, w.started_at from worklogs w
          join tickets tk on tk.id = w.ticket_id
          where tk.sprint_id in (select id from sprints where start_date = $1)`,
         [sprintStart],

@@ -26,6 +26,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { computeForPerson, snapshotClosedSprints } from "../snapshot-sprint-summary.mjs";
 
 import { withRoleWork } from "../lib/role-work.mjs";
+import { istDayStart } from "../lib/workdays.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENG_DATA_PATH = path.resolve(__dirname, "../../../engineering-ethos/src/lib/eng-data.ts");
@@ -105,6 +106,45 @@ function buildFixture() {
       resolved_at: new Date("2026-08-05T00:00:00.000Z"),
       updated_at: "2026-08-05T00:00:00.000Z",
     },
+    // Done, but all its work was logged in a PRIOR sprint -- carried over
+    // and closed now. Dropped from the loggingScore pool, not a miss.
+    {
+      id: "t-done-carried",
+      assignee_person_id: personId,
+      status_category: "done",
+      is_blocked: false,
+      epic_id: "epic-1",
+      original_estimate_seconds: 2 * 3600,
+      remaining_estimate_seconds: 0,
+      time_spent_seconds: 2 * 3600,
+      resolved_at: new Date("2026-07-28T00:00:00.000Z"),
+      updated_at: "2026-07-28T00:00:00.000Z",
+    },
+    // Done with no worklog ever -- "closed without logging", a miss.
+    {
+      id: "t-done-unlogged",
+      assignee_person_id: personId,
+      status_category: "done",
+      is_blocked: false,
+      epic_id: "epic-1",
+      original_estimate_seconds: 1 * 3600,
+      remaining_estimate_seconds: 0,
+      time_spent_seconds: null,
+      resolved_at: new Date("2026-08-04T00:00:00.000Z"),
+      updated_at: "2026-08-04T00:00:00.000Z",
+    },
+    // To Do -- never in the loggingScore pool.
+    {
+      id: "t-todo",
+      assignee_person_id: personId,
+      status_category: "new",
+      is_blocked: false,
+      epic_id: "epic-1",
+      original_estimate_seconds: 3 * 3600,
+      remaining_estimate_seconds: 3 * 3600,
+      resolved_at: null,
+      updated_at: "2026-07-27T00:00:00.000Z",
+    },
   ];
 
   // started_at/created_at as Date objects, not ISO strings -- matches
@@ -152,6 +192,12 @@ function buildFixture() {
       author_person_id: personId,
       started_at: new Date("2026-07-10T00:00:00.000Z"),
       seconds: 4 * 3600,
+    },
+    {
+      ticket_id: "t-done-carried",
+      author_person_id: personId,
+      started_at: new Date("2026-07-20T00:00:00.000Z"),
+      seconds: 2 * 3600,
     },
   ];
   const allWorklogs = [...worklogs, ...priorSprintWorklogs];
@@ -286,7 +332,24 @@ test("live and snapshot scoring agree at the moment a sprint closes", async () =
               owned.length,
           )
         : null;
-    const wipTickets = owned.filter((t) => t.status_category === "indeterminate");
+    // Mirrors the snapshot's loggingPool: every owned ticket except To Do
+    // and Blocked, minus a Done ticket fully logged in an earlier sprint
+    // and a Testing ticket nobody logged on this sprint.
+    const startMs = sprintStart.getTime();
+    const endMs = sprintEnd.getTime();
+    const loggingPool = owned.filter((t) => {
+      if (t.status_category === "new" || t.is_blocked) return false;
+      const dates = allWorklogs
+        .filter((w) => w.ticket_id === t.id)
+        .map((w) => new Date(w.started_at).getTime());
+      const loggedDuring = dates.some((ms) => ms >= startMs && ms <= endMs);
+      if (t.status_category === "done") {
+        const loggedBefore = dates.some((ms) => ms < startMs);
+        return !(loggedBefore && !loggedDuring);
+      }
+      if (t.status === "Testing") return loggedDuring;
+      return true;
+    });
     const loggedTicketIds = new Set(
       worklogs
         .filter(
@@ -298,9 +361,10 @@ test("live and snapshot scoring agree at the moment a sprint closes", async () =
         .map((w) => w.ticket_id),
     );
     const loggingScore =
-      wipTickets.length > 0
+      loggingPool.length > 0
         ? Math.round(
-            (100 * wipTickets.filter((t) => loggedTicketIds.has(t.id)).length) / wipTickets.length,
+            (100 * loggingPool.filter((t) => loggedTicketIds.has(t.id)).length) /
+              loggingPool.length,
           )
         : null;
 
@@ -397,6 +461,13 @@ test("live and snapshot scoring agree at the moment a sprint closes", async () =
     "hygieneScore (multi-criteria) must match",
   );
   assert.equal(liveResult.loggingScore, snapshotResult.loggingScore, "loggingScore must match");
+  // 3 of 4: spillover, oversized, t-done logged; t-done-unlogged missed;
+  // t-done-carried and t-todo out of the pool.
+  assert.equal(
+    snapshotResult.loggingScore,
+    75,
+    "loggingScore pool: all but To Do/Blocked/carried-over",
+  );
 
   // --- estimate accuracy, using engData's own computeSprintEstimateAccuracy
   // -- completedTickets shaped like CompletedTicketRow (id,
@@ -526,4 +597,74 @@ test("QA and co-assignee hours count the same in the snapshot and the live dashb
     assert.equal(live.allocatedHours, s.allocatedHours + s.qaAllocatedHours, `${person} allocated`);
     assert.equal(live.loggedHours, s.loggedHours + s.qaLoggedHours, `${person} logged`);
   }
+});
+
+test("Logging counts the whole first day, even before the sprint was started in Jira", async () => {
+  const H = 3600;
+  const sprintStart = new Date("2026-07-27T15:46:00.000Z"); // 21:16 IST
+  const windowStart = istDayStart(sprintStart);
+  const sprintEnd = new Date("2026-08-07T00:00:00.000Z");
+  const ticket = (id, status, status_category) => ({
+    id,
+    jira_key: id,
+    summary: "x",
+    sprint_id: "sprint-1",
+    status,
+    status_category,
+    is_blocked: false,
+    epic_id: "e",
+    original_estimate_seconds: 4 * H,
+    remaining_estimate_seconds: 2 * H,
+    time_spent_seconds: 2 * H,
+    resolved_at: null,
+    updated_at: "2026-08-05T00:00:00.000Z",
+    assignee_person_id: "dev",
+    qa_assignee_person_id: null,
+    qa_planned_seconds: null,
+    co_assignee_person_ids: [],
+    co_assignee_planned_seconds: null,
+  });
+  const open = [ticket("t-open", "In Progress", "indeterminate")];
+  const done = [ticket("t-done", "Done", "done"), ticket("t-unlogged", "Done", "done")];
+  const worklogs = ["t-open", "t-done"].map((ticket_id) => ({
+    ticket_id,
+    author_person_id: "dev",
+    seconds: 2 * H,
+    started_at: new Date("2026-07-27T06:00:00.000Z"), // that morning
+  }));
+  const split = withRoleWork({ open, done, worklogs });
+  const snapshot = computeForPerson({
+    personId: "dev",
+    tickets: [...open, ...done],
+    worklogs,
+    allWorklogsForTickets: worklogs,
+    roleWork: {
+      tickets: [...split.open, ...split.done],
+      worklogs: split.worklogs,
+      allWorklogs: split.worklogs,
+    },
+    comments: [],
+    commentsInWindow: [],
+    ticketMetaById: new Map(),
+    sprintStart,
+    windowStart,
+    sprintEnd,
+    nameBySprintId: new Map([["sprint-1", "S"]]),
+  });
+  // 2 of 3: only t-unlogged is a miss.
+  assert.equal(snapshot.loggingScore, 67);
+
+  const engData = await loadEngData();
+  if (!engData) return;
+  // The live site reads every sprint's start as the start of that day.
+  const live = engData.computeSprintHours(
+    split.open,
+    split.done,
+    [{ id: "sprint-1", start_date: windowStart.toISOString() }],
+    split.worklogs,
+    [],
+    "dev",
+    new Set(["sprint-1"]),
+  );
+  assert.equal(live.loggingScore, snapshot.loggingScore);
 });
