@@ -13,6 +13,7 @@ import { purgeClosedSprintTickets } from "./purge-closed-sprint-tickets.mjs";
 import { purgeOldPlanningAvailability } from "./purge-old-planning-availability.mjs";
 import { syncStakeholderJiraStatus } from "./sync-stakeholder-jira-status.mjs";
 import { syncNextSprint } from "./sync-next-sprint.mjs";
+import { syncTicketDetails } from "./sync-ticket-details.mjs";
 import { runSmokeTest } from "./smoke-test.mjs";
 import { withRetry, isRetryablePgError } from "./lib/retry.mjs";
 import pg from "pg";
@@ -134,6 +135,15 @@ async function main() {
     console.log("[run-full-sync] next-sprint sync:", nextSprintResult);
   } catch (err) {
     console.error("[run-full-sync] next-sprint sync FAILED (non-fatal):", err);
+  }
+
+  // PRs, linked tickets and estimate history for team-pulse-54's ticket
+  // drawer. Its own table and its own Jira queries, so non-fatal too.
+  try {
+    const detailsResult = await syncTicketDetails(process.env.DATABASE_URL);
+    console.log("[run-full-sync] ticket details sync:", detailsResult);
+  } catch (err) {
+    console.error("[run-full-sync] ticket details sync FAILED (non-fatal):", err);
   }
 
   const smokeResult = await runSmokeTest(process.env.DATABASE_URL);
